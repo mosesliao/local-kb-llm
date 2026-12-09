@@ -44,6 +44,8 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+- (Optional, needed for scanned PDFs and images) Install [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki). On Windows: `winget install UB-Mannheim.TesseractOCR`. The ingest finds it on PATH or in `C:\Program Files\Tesseract-OCR`; otherwise set `TESSERACT_CMD` to the full path of `tesseract.exe`. PDF pages without a text layer, and `.png`/`.jpg` files, are OCR'd. Without Tesseract those files are quarantined, not indexed.
+
 - Place all the PDF files you want to ingest into the `data` folder.
 
 - Ingest PDFs into Chroma:
@@ -63,6 +65,34 @@ python ingest.py -f C:\Users\<yourname>\iCloudDrive\Documents
 ```bash
 chainlit run app.py -w
 ```
+
+## Access labels
+
+Every file needs an access label before it is indexed. The labels are what the rbic-plugin uses to enforce ABAC for its chatbot; this project only writes them. The policy lives in `policy/`:
+
+- `catalog.yaml`: the allowed topics and groups (`all` means everyone).
+- `labels.yaml`: rules that label files by path (`match` glob, optional `folder`). The shipped rule labels everything in `data/` as public.
+- `group_map.json`: maps directory group names (e.g. "HR Managers") to roles.
+
+A file can also be labelled by Markdown front-matter under an `rbic:` key, or by a sidecar `<file>.rbic.json`. When several sources apply, the strictest label wins. Files with no label or an invalid one are skipped, listed in `quarantine.jsonl`, and any chunks they already had are removed. A malformed policy file aborts the ingest.
+
+Collections created by older versions hold unlabelled chunks; rebuild once with:
+
+```bash
+python ingest.py --rebuild
+```
+
+Run the tests with `python -m pytest -q`. See [docs/rbic-labeling-plan.md](docs/rbic-labeling-plan.md) for the full plan.
+
+## Knowledge graph
+
+The labelled chunks can also be turned into a Neo4j knowledge graph whose nodes and relationships carry the same access labels.
+
+- Put `NEO4J_PASSWORD` (and optionally `NEO4J_URI`, default `bolt://127.0.0.1:7687`, and `NEO4J_USER`, default `neo4j`) in `.env`.
+- Start Neo4j: `docker compose up -d`.
+- After ingesting, build or update the graph with `python build_graph.py` (options `--model`, `--chroma`, `--policy`), or ingest and sync in one go with `python ingest.py --graph`.
+
+An entity that appears under several labels becomes one node ("view") per label, so every node and relationship carries exactly one label; rbic groups the views by `entity_key` at query time. Unchanged documents are skipped on re-runs.
 
 ## 🧠 How the RAG Loop Works in This Setup
 

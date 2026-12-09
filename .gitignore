@@ -5,3 +5,7 @@ chroma/
 .chainlit/
 .files/
 __pycache__/
+quarantine.jsonl
+review_queue.jsonl
+.pytest_cache/
+.env
