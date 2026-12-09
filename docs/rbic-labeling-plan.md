@@ -1,7 +1,7 @@
 # Access labels for vectors and graph (RBIC RAG Phase 2)
 
 - **Date:** 2026-12-09
-- **Status:** Steps 0–1 and 3 done; Steps 2, 4–5 not started.
+- **Status:** Steps 0–3 done; Steps 4–5 not started.
 - **Upstream:** rbic-plugin issues #22, #25–#30, #35, #40 (RAG Phase 2, milestone M1
   and the label side of M3).
 
@@ -56,15 +56,19 @@ Each chunk's metadata in Chroma:
 | `doc_id` | str | first 16 hex chars of sha256 of the resolved path |
 | `source` | str | citation |
 | `doc_sha256` | str | change detection |
+| `section`, `section_title` | int, str | section the chunk came from (Markdown heading or PDF page); sensitive values in titles are redacted |
 | `sensitivity` | str | `public`, `internal`, `confidential`, `restricted` |
 | `sensitivity_rank` | int | 0–3, max-sensitivity grants (`$lte`) |
 | `topic__<name>` | bool | topic grants; one per catalogued topic, always written |
 | `grp__<name>` | bool | group/role grants; one per catalogued group, always written |
 | `topics`, `allowed_groups` | str | comma-joined, display only |
 | `owner_unit`, `region` | str | ABAC attribute filters (rbic p2-style, e.g. `region = '{region}'`); empty when unset |
-| `pii` | str | comma-joined PII types (Step 2) |
-| `suspect_injection` | bool | Step 2 |
-| `label_version` | str | hash of the label policy files; cache keys and audit |
+| `pii` | str | comma-joined PII types found in this chunk (e.g. `email,nric`) |
+| `suspect_injection` | bool | instruction-like text aimed at a model found in this chunk |
+| `label_reasons` | str | what set the label: `source`, then `rule:<name>`, `llm`, `review` |
+| `label_version` | str | hash of the label policy files, `classifier.yaml` and the labelling code version; cache keys and audit |
+| `doc_label_hash` | str | change detection: label version, file-level label, approved decisions (human and llm) |
+| `llm_model` | str | Ollama model that classified this labelling; empty when the LLM did not run |
 | `valid_from` | str | ISO date of ingest |
 
 Chroma metadata values must be scalars, so list fields are stored as one
@@ -74,6 +78,9 @@ filter never depends on a missing key. The group `all` means every worker.
 Graph nodes and relationships (Step 3) carry the same label fields as
 properties, with `topics` and `allowed_groups` as lists, plus
 `source_chunk_ids`, `label_key`, `suspect_injection` and `label_version`.
+
+The label (sensitivity, topics, groups) is set per section; `pii` and
+`suspect_injection` are set per chunk.
 
 ## Steps
 
@@ -93,15 +100,42 @@ properties, with `topics` and `allowed_groups` as lists, plus
   strictest-wins.
 - Quarantine to `quarantine.jsonl`.
 
-### Step 2 — Classify, chunk and scan (rbic #26–#29)
-- Section-first chunking: split on Markdown headings and PDF pages, label
-  each section, then chunk inside it. No chunk spans two sensitivity levels.
-- Rule classifier that only raises labels: NRIC/FIN `[STFGM]\d{7}[A-Z]`,
-  salary amounts, bank account numbers.
-- Optional Ollama classifier; low-confidence results go to
-  `review_queue.jsonl`, approved with a `review.py` CLI.
-- Write PII types to `pii` and set `suspect_injection` on instruction-like
-  text aimed at a model.
+### Step 2 — Classify, chunk and scan (done; rbic #26–#29)
+- `kb/chunking.py`: section-first chunking. Markdown splits on ATX headings
+  (not inside fenced code or front-matter; text before the first heading is
+  section 0), PDFs on pages (chunk ids stay `<doc_id>:<page>:<i>`), other
+  files are one section. Each section is chunked on its own, so no chunk
+  spans two sections or two labels.
+- `kb/classify.py` + `policy/classifier.yaml`: regex rules, validated at load
+  (unknown keys, bad regexes and unknown topics/groups are policy errors).
+  Shipped rules: `nric_fin` (checksum-validated, confidential + `hr`),
+  `salary` (confidential + `pay`), `bank_account` (confidential + `finance`),
+  `email` and `sg_phone` (PII only) and several `injection_*` rules
+  (`suspect_injection` only). A section's label is the strictest merge of
+  the file label and its findings; a `restrict_to_groups` rule that empties
+  the groups quarantines the whole document. Matched text is never stored;
+  sensitive values are redacted from section titles and LLM reasons.
+- `kb/llm_classify.py`: optional Ollama classifier (`llm.enabled` or
+  `ingest.py --llm-classify`), output validated in code. Only proposals that
+  raise a section's label count: at or above `llm.threshold` they are
+  applied and recorded in `policy/reviewed.json` as `decided_by: llm`
+  decisions (written before the document's chunks), below it they go to
+  `review_queue.jsonl`. Recorded raises are re-applied on every later
+  ingest, with or without the LLM, so turning the LLM off never lowers a
+  label.
+- `review.py list|show|approve|reject` records `decided_by: human` decisions
+  in `policy/reviewed.json` (`kb/review.py`); approved raises are applied on
+  the next ingest while the document's `doc_sha256` is unchanged, rejected
+  proposals are never queued or auto-applied again. `list` also shows
+  applied llm decisions; `reject` on one removes its raise at the next
+  ingest. This human reject is the only way a label is ever lowered.
+- Unchanged detection uses `doc_label_hash`, so editing `classifier.yaml`
+  relabels every document, while a sidecar change or a decision relabels
+  only that document. With the LLM on, documents whose `llm_model` differs
+  from the configured model are reprocessed. The graph's `:IngestState` also stores `chunks_hash`
+  (chunk ids, per-chunk label keys and injection flags), so a section label
+  change re-syncs the document even when its merged label and chunk count
+  stay the same.
 
 ### Step 3 — Labelled graph (done; rbic #35, #40)
 - `build_graph.py` (or `ingest.py --graph`) builds the graph from the

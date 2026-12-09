@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 from dataclasses import dataclass
 from enum import IntEnum
@@ -9,6 +10,8 @@ import yaml
 ALL_GROUP = "all"
 NAME_PATTERN = re.compile(r"[a-z0-9_]+\Z")
 LABEL_KEYS = ("sensitivity", "topics", "allowed_groups", "owner_unit", "region")
+LABELLING_VERSION = "2"
+POLICY_FILES = ("labels.yaml", "catalog.yaml", "group_map.json", "classifier.yaml")
 
 
 class LabelError(Exception):
@@ -64,6 +67,9 @@ class Label:
         if not self.allowed_groups:
             raise LabelError("allowed_groups must not be empty")
 
+    def as_partial(self):
+        return PartialLabel(self.sensitivity, self.topics, self.allowed_groups, self.owner_unit, self.region)
+
 
 @dataclass(frozen=True)
 class PartialLabel:
@@ -101,7 +107,7 @@ class PartialLabel:
         return cls(**fields)
 
 
-def _intersect_groups(current, new):
+def intersect_groups(current, new):
     if ALL_GROUP in current:
         return new
     if ALL_GROUP in new:
@@ -129,7 +135,7 @@ def merge_strictest(partials, catalog):
         if partial.topics is not None:
             topics |= partial.topics
         if partial.allowed_groups is not None:
-            groups = partial.allowed_groups if groups is None else _intersect_groups(groups, partial.allowed_groups)
+            groups = partial.allowed_groups if groups is None else intersect_groups(groups, partial.allowed_groups)
         owner_unit = _single_value(owner_unit, partial.owner_unit, "owner_unit")
         region = _single_value(region, partial.region, "region")
 
@@ -152,10 +158,26 @@ def check_catalog(topics, groups, catalog):
         raise LabelError(f"unknown groups {sorted(unknown_groups)}")
 
 
+def label_properties(label):
+    return {
+        "sensitivity": label.sensitivity.name,
+        "sensitivity_rank": int(label.sensitivity),
+        "topics": sorted(label.topics),
+        "allowed_groups": sorted(label.allowed_groups),
+        "owner_unit": label.owner_unit or "",
+        "region": label.region or "",
+    }
+
+
+def label_key(label):
+    canonical = json.dumps(label_properties(label), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
 def label_version(policy_dir):
     policy_dir = Path(policy_dir)
-    digest = hashlib.sha256()
-    for name in ("labels.yaml", "catalog.yaml", "group_map.json"):
+    digest = hashlib.sha256(LABELLING_VERSION.encode("utf-8"))
+    for name in POLICY_FILES:
         path = policy_dir / name
         if name == "group_map.json" and not path.exists():
             continue
@@ -166,21 +188,27 @@ def label_version(policy_dir):
     return digest.hexdigest()[:12]
 
 
-def to_chroma_metadata(label, catalog, *, chunk_id, doc_id, source, doc_sha256, label_version, valid_from):
+def to_chroma_metadata(label, catalog, *, chunk_id, doc_id, source, doc_sha256, label_version, valid_from,
+                       section, section_title, label_reasons, doc_label_hash, llm_model, pii, suspect_injection):
     metadata = {
         "chunk_id": chunk_id,
         "doc_id": doc_id,
         "source": source,
         "doc_sha256": doc_sha256,
+        "section": section,
+        "section_title": section_title,
         "sensitivity": label.sensitivity.name,
         "sensitivity_rank": int(label.sensitivity),
         "topics": ",".join(sorted(label.topics)),
         "allowed_groups": ",".join(sorted(label.allowed_groups)),
         "owner_unit": label.owner_unit or "",
         "region": label.region or "",
-        "pii": "",
-        "suspect_injection": False,
+        "pii": ",".join(sorted(pii)),
+        "suspect_injection": suspect_injection,
+        "label_reasons": ",".join(label_reasons),
         "label_version": label_version,
+        "doc_label_hash": doc_label_hash,
+        "llm_model": llm_model,
         "valid_from": valid_from,
     }
     for topic in sorted(catalog.topics):

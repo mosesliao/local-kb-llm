@@ -13,6 +13,7 @@ from pathlib import Path
 
 import yaml
 
+from kb.classify import load_classifier
 from kb.labels import (
     Catalog,
     LABEL_KEYS,
@@ -42,6 +43,7 @@ class Policy:
     rules: tuple
     group_map: dict
     version: str
+    classifier: object
 
 
 def glob_to_regex(pattern):
@@ -132,7 +134,8 @@ def load_policy(policy_dir):
     catalog = load_catalog(policy_dir / "catalog.yaml")
     group_map = load_group_map(policy_dir / "group_map.json")
     rules = load_rules(policy_dir / "labels.yaml", catalog, group_map, policy_dir.parent)
-    return Policy(catalog, rules, group_map, label_version(policy_dir))
+    classifier = load_classifier(policy_dir / "classifier.yaml", catalog)
+    return Policy(catalog, rules, group_map, label_version(policy_dir), classifier)
 
 
 def rule_labels(path, ingest_folder, policy):
