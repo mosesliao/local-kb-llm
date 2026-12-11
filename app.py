@@ -1,14 +1,13 @@
 import chainlit as cl
 import chromadb
-from langchain_community.embeddings import OllamaEmbeddings
-from langchain_community.llms import Ollama
+from langchain_ollama import OllamaEmbeddings, OllamaLLM
 
 # Initialize Chroma + embeddings + LLM
 client = chromadb.PersistentClient(path="chroma")
 collection = client.get_collection("knowledge_base")
 
 embedder = OllamaEmbeddings(model="nomic-embed-text")
-llm = Ollama(model="llama3")
+llm = OllamaLLM(model="llama3")
 
 def retrieve(query):
     query_embedding = embedder.embed_query(query)

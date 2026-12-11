@@ -1,0 +1,27 @@
+version: 1
+rules:
+  - folder: data
+    match: "**"
+    sensitivity: public
+    topics: [general]
+    allowed_groups: [all]
+
+# Examples (all matching rules apply; the strictest label wins):
+#
+#  - folder: C:/Users/me/Documents/company
+#    match: "hr/**"
+#    sensitivity: confidential
+#    topics: [hr]
+#    allowed_groups: [hr_manager, hr_staff]
+#    owner_unit: hr
+#
+#  - match: "**/payroll/*.pdf"
+#    sensitivity: restricted
+#    topics: [hr, pay]
+#    allowed_groups: [hr_manager]
+#
+#  - match: "finance/**"
+#    sensitivity: internal
+#    topics: [finance]
+#    allowed_groups: [finance_analyst]
+#    region: sg
