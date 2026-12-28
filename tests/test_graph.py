@@ -1,16 +1,18 @@
 from types import SimpleNamespace
 
 import pytest
-from conftest import FakeEmbedder, write_rules, write_sidecar
+from conftest import FakeEmbedder, read_jsonl, write_rules, write_sidecar
 from neo4j.exceptions import AuthError, ServiceUnavailable
 
 import build_graph
 import ingest
+import review
 from kb.extract import sanitize
 from kb.graph import entity_key, label_key, sync_graph
 from kb.graph_store import MemoryGraphStore
 from kb.label_sources import load_policy
-from kb.labels import from_chroma_metadata
+from kb.labels import Sensitivity, from_chroma_metadata
+from kb.llm_classify import Proposal
 from kb.pipeline import COLLECTION_NAME, doc_id_for, open_client, run_ingest
 
 HR_LABEL = {
@@ -50,15 +52,16 @@ def env(tmp_path, policy_dir):
     extractor = FakeExtractor()
     catalog = load_policy(policy_dir).catalog
 
-    def ingest_files():
+    def ingest_files(**kwargs):
         return run_ingest([folder], embedder=FakeEmbedder(), chroma_path=tmp_path / "chroma",
-                          policy_dir=policy_dir, quarantine_path=tmp_path / "quarantine.jsonl")
+                          policy_dir=policy_dir, quarantine_path=tmp_path / "quarantine.jsonl",
+                          review_queue_path=tmp_path / "review_queue.jsonl", **kwargs)
 
     def collection():
         return open_client(tmp_path / "chroma").get_collection(COLLECTION_NAME)
 
-    def sync():
-        ingest_files()
+    def sync(**kwargs):
+        ingest_files(**kwargs)
         return sync_graph(collection(), store, extractor, catalog)
 
     def write(relative, text, label=None):
@@ -71,8 +74,8 @@ def env(tmp_path, policy_dir):
     def views(name):
         return [v for v in store.entities.values() if v["name"].casefold() == name.casefold()]
 
-    return SimpleNamespace(folder=folder, store=store, extractor=extractor, catalog=catalog, sync=sync,
-                           ingest=ingest_files, collection=collection, write=write, views=views)
+    return SimpleNamespace(folder=folder, policy_dir=policy_dir, store=store, extractor=extractor, catalog=catalog,
+                           sync=sync, ingest=ingest_files, collection=collection, write=write, views=views)
 
 
 def chunk_ids(path):
@@ -268,3 +271,34 @@ def test_build_graph_cli(env, monkeypatch):
 
     (project / "policy" / "catalog.yaml").write_text("groups: [", encoding="utf-8")
     assert build_graph.main([]) == 2
+
+
+class FakeLLM:
+    model = "fake-llm"
+
+    def classify(self, text, catalog):
+        if "Bonus talks" in text:
+            return Proposal(Sensitivity.confidential, frozenset({"pay"}), 0.5, "pay discussion")
+        return None
+
+
+def test_section_label_change_resyncs_the_doc(env, tmp_path):
+    path = env.write("public/pay.md", "# Pay\nSalary: S$5,200\nENT Alice|Person\n# Plans\nBonus talks\nENT Bob|Person\n")
+    report = env.sync(llm_classify=True, llm=FakeLLM())
+    assert report.extracted == 1
+    [bob] = env.views("Bob")
+    assert bob["sensitivity"] == "public"
+    state = env.store.get_state(doc_id_for(path))
+    [entry] = read_jsonl(tmp_path / "review_queue.jsonl")
+    assert review.main(["--queue", str(tmp_path / "review_queue.jsonl"), "--policy", str(env.policy_dir),
+                        "approve", entry["id"]]) == 0
+
+    report = env.sync(llm_classify=True, llm=FakeLLM())
+
+    new_state = env.store.get_state(doc_id_for(path))
+    assert report.extracted == 1
+    assert {k: new_state[k] for k in ("doc_sha256", "label_version", "chunk_count", "label_key")} == {
+        k: state[k] for k in ("doc_sha256", "label_version", "chunk_count", "label_key")}
+    assert new_state["chunks_hash"] != state["chunks_hash"]
+    [bob] = env.views("Bob")
+    assert (bob["sensitivity"], bob["topics"]) == ("confidential", ["general", "pay"])

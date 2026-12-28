@@ -3,7 +3,7 @@ import json
 from dataclasses import dataclass
 
 from kb.extract import normalize_name
-from kb.labels import LabelError, from_chroma_metadata, merge_strictest
+from kb.labels import LabelError, from_chroma_metadata, label_key, label_properties, merge_strictest
 from kb.pipeline import iter_entries
 
 
@@ -19,21 +19,6 @@ class GraphReport:
 
 def _sha256(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def label_properties(label):
-    return {
-        "sensitivity": label.sensitivity.name,
-        "sensitivity_rank": int(label.sensitivity),
-        "topics": sorted(label.topics),
-        "allowed_groups": sorted(label.allowed_groups),
-        "owner_unit": label.owner_unit or "",
-        "region": label.region or "",
-    }
-
-
-def label_key(label):
-    return _sha256(json.dumps(label_properties(label), sort_keys=True, separators=(",", ":")))[:16]
 
 
 def entity_key(name, entity_type):
@@ -72,9 +57,15 @@ class Doc:
             "label_version": self.label_version,
             "chunk_count": len(self.chunks),
             "label_key": label_key(self.label),
+            "chunks_hash": chunks_hash(self.chunks),
             "suspect_injection": any(c.suspect_injection for c in self.chunks),
             **label_properties(self.label),
         }
+
+
+def chunks_hash(chunks):
+    rows = sorted((c.chunk_id, label_key(c.label), c.suspect_injection) for c in chunks)
+    return _sha256(json.dumps(rows, separators=(",", ":")))
 
 
 def _single(metadatas, key):
@@ -165,7 +156,7 @@ def build_items(doc, extractor, catalog):
 
 def _is_unchanged(stored, state):
     return stored is not None and all(
-        stored.get(key) == state[key] for key in ("doc_sha256", "label_version", "chunk_count", "label_key")
+        stored.get(key) == state[key] for key in ("doc_sha256", "label_version", "chunk_count", "label_key", "chunks_hash")
     )
 
 

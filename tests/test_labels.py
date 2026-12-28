@@ -108,6 +108,9 @@ def metadata_for(label):
     return to_chroma_metadata(
         label, CATALOG, chunk_id="abc:0:0", doc_id="abc", source="x.md",
         doc_sha256="f" * 64, label_version="123456789abc", valid_from="2026-12-09",
+        section=2, section_title="Payroll", label_reasons=("source", "rule:salary"), doc_label_hash="d" * 64,
+        llm_model="llama3",
+        pii=frozenset({"phone", "email"}), suspect_injection=True,
     )
 
 
@@ -120,7 +123,10 @@ def test_metadata_round_trip():
     assert metadata["topics"] == "hr,pay"
     assert metadata["topic__hr"] is True and metadata["topic__legal"] is False
     assert metadata["grp__hr_manager"] is True and metadata["grp__all"] is False
-    assert metadata["pii"] == "" and metadata["suspect_injection"] is False
+    assert metadata["pii"] == "email,phone" and metadata["suspect_injection"] is True
+    assert metadata["section"] == 2 and metadata["section_title"] == "Payroll"
+    assert metadata["label_reasons"] == "source,rule:salary" and metadata["doc_label_hash"] == "d" * 64
+    assert metadata["llm_model"] == "llama3"
     assert all(isinstance(v, (str, int, bool)) for v in metadata.values())
 
 
@@ -151,4 +157,8 @@ def test_label_version_tracks_policy_files(policy_dir):
     before = label_version(policy_dir)
     assert len(before) == 12
     (policy_dir / "group_map.json").unlink()
-    assert label_version(policy_dir) != before
+    after_group_map = label_version(policy_dir)
+    assert after_group_map != before
+    with open(policy_dir / "classifier.yaml", "a", encoding="utf-8") as f:
+        f.write("# tuned\n")
+    assert label_version(policy_dir) != after_group_map

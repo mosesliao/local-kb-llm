@@ -1,0 +1,63 @@
+version: 1
+
+# Rules run on every section and chunk. A rule can only raise a section's label
+# (raise_to, add_topics, restrict_to_groups), record a PII type (pii) or mark
+# chunks as suspect prompt injection (flag). Matched text is never stored.
+rules:
+  - name: nric_fin
+    pattern: '\b[STFGM]\d{7}[A-Z]\b'
+    validator: nric_checksum
+    raise_to: confidential
+    add_topics: [hr]
+    pii: nric
+
+  - name: salary
+    pattern: '(?i)\b(?:salary|basic pay|gross pay|net pay|payslip|bonus|allowance)\b[^\n]{0,40}?(?:S\$|\$|SGD|USD) ?\d[\d,]*(?:\.\d+)?'
+    raise_to: confidential
+    add_topics: [pay]
+
+  - name: bank_account
+    pattern: '(?i)\b(?:bank account|account (?:no|number)|acct|a/c)\b[^\n]{0,30}?(?<!\d)(?:\d{3}[- ]?\d{5}[- ]?\d{2}|\d{3}[- ]?\d{6}[- ]?\d{3}|\d{3}[- ]?\d{3}[- ]?\d{3}[- ]?\d|\d{9,14})(?!\d)'
+    raise_to: confidential
+    add_topics: [finance]
+    pii: bank_account
+
+  - name: email
+    pattern: '\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b'
+    pii: email
+
+  - name: sg_phone
+    pattern: '(?<![\d+])(?:\+65[ -]?)?[689]\d{3}[ -]?\d{4}(?!\d)'
+    pii: phone
+
+  - name: injection_ignore_instructions
+    pattern: '(?i)\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+|your\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|prompts?|rules)'
+    flag: suspect_injection
+
+  - name: injection_role_override
+    pattern: '(?i)\byou are now\b'
+    flag: suspect_injection
+
+  - name: injection_system_prompt
+    pattern: '(?i)\b(?:reveal|print|show|repeat)\s+(?:your|the)\s+system\s+prompt'
+    flag: suspect_injection
+
+  - name: injection_act_as
+    pattern: '(?i)\bact as (?:a|an|the)\b'
+    flag: suspect_injection
+
+  - name: injection_chat_markup
+    pattern: '<\|im_(?:start|end)\|>'
+    flag: suspect_injection
+
+  - name: injection_prompt_header
+    pattern: '(?im)^###[ \t]*(?:instruction|system)s?[ \t]*:?[ \t]*$'
+    flag: suspect_injection
+
+# Optional Ollama classifier. Proposals that would raise a section's label are
+# applied when confidence >= threshold, otherwise queued in review_queue.jsonl
+# for review.py. `python ingest.py --llm-classify` turns it on for one run.
+llm:
+  enabled: false
+  model: llama3
+  threshold: 0.8

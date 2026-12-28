@@ -76,6 +76,21 @@ Every file needs an access label before it is indexed. The labels are what the r
 
 A file can also be labelled by Markdown front-matter under an `rbic:` key, or by a sidecar `<file>.rbic.json`. When several sources apply, the strictest label wins. Files with no label or an invalid one are skipped, listed in `quarantine.jsonl`, and any chunks they already had are removed. A malformed policy file aborts the ingest.
 
+### Classification
+
+Documents are split into sections before chunking (Markdown headings, PDF pages; other files are one section), and each section gets its own label. `policy/classifier.yaml` holds regex rules that can only raise a section's label: NRIC/FIN numbers (checksum-validated), salary amounts and bank account numbers make a section confidential and add a topic. Other rules record PII types (email, phone) in each chunk's `pii` field or set `suspect_injection` on chunks with instruction-like text aimed at a model. Matched text is never stored; only rule names show up in `label_reasons`. A malformed `classifier.yaml` aborts the ingest.
+
+An optional Ollama classifier (`llm.enabled` in `classifier.yaml`, or `python ingest.py --llm-classify` for one run) proposes a sensitivity and topics per section. Proposals that would raise the label are applied when their confidence reaches `llm.threshold` and recorded in `policy/reviewed.json`, so later ingests keep the raise even with the LLM off; the rest go to `review_queue.jsonl`:
+
+```bash
+python review.py list           # queued proposals and raises the LLM already applied
+python review.py show <id>      # prints the section so you can judge it
+python review.py approve <id>   # or: reject <id>
+python ingest.py                # applies the decisions
+```
+
+Decisions are kept in `policy/reviewed.json` and apply until the document's content changes. Rejecting a raise the LLM applied removes it at the next ingest and stops it from coming back; this human reject is the only way a label is ever lowered.
+
 Collections created by older versions hold unlabelled chunks; rebuild once with:
 
 ```bash

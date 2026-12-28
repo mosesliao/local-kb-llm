@@ -1,42 +1,16 @@
-import json
-from types import SimpleNamespace
-
 import pytest
 from conftest import FakeEmbedder, write_rules, write_sidecar
 
 import ingest
 from kb.labels import PolicyError
-from kb.pipeline import COLLECTION_NAME, LegacyCollectionError, doc_id_for, open_client, run_ingest
+from kb.pipeline import COLLECTION_NAME, LegacyCollectionError, doc_id_for, open_client
 
 LONG_TEXT = "\n\n".join(f"Paragraph {n}. " + "lorem ipsum dolor sit amet " * 20 for n in range(6))
 
 
 @pytest.fixture
-def env(tmp_path, policy_dir):
-    folder = tmp_path / "docs"
-    folder.mkdir()
-    write_rules(policy_dir, [
-        {"match": "public/**", "sensitivity": "public", "topics": ["general"], "allowed_groups": ["all"]},
-    ])
-    (folder / "public").mkdir()
-
-    def run(**kwargs):
-        return run_ingest(
-            [folder], embedder=FakeEmbedder(), chroma_path=tmp_path / "chroma",
-            policy_dir=policy_dir, quarantine_path=tmp_path / "quarantine.jsonl", **kwargs,
-        )
-
-    def stored(path=None):
-        collection = open_client(tmp_path / "chroma").get_collection(COLLECTION_NAME)
-        where = {"doc_id": doc_id_for(path)} if path else None
-        return collection.get(where=where, include=["metadatas", "documents"])
-
-    def quarantine():
-        lines = (tmp_path / "quarantine.jsonl").read_text(encoding="utf-8").splitlines()
-        return [json.loads(line) for line in lines]
-
-    return SimpleNamespace(folder=folder, tmp=tmp_path, policy_dir=policy_dir,
-                           run=run, stored=stored, quarantine=quarantine)
+def env(ingest_env):
+    return ingest_env
 
 
 def test_unlabelled_file_is_quarantined_not_indexed(env):

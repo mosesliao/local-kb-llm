@@ -38,6 +38,7 @@ def ingest(tmp_path, folder, policy_dir):
     report = run_ingest(
         [folder], embedder=FakeEmbedder(), chroma_path=tmp_path / "chroma",
         policy_dir=policy_dir, quarantine_path=tmp_path / "quarantine.jsonl",
+        review_queue_path=tmp_path / "review_queue.jsonl",
     )
     collection = open_client(tmp_path / "chroma").get_collection(COLLECTION_NAME)
     quarantine = [json.loads(line) for line in (tmp_path / "quarantine.jsonl").read_text().splitlines()]
@@ -53,6 +54,19 @@ def test_image_only_pdf_page_is_ocrd(tmp_path, folder, policy_dir, ocr_works):
     assert report.indexed == 1 and quarantine == []
     assert stored["documents"] == ["Scanned lyrics line"]
     assert stored["metadatas"][0]["sensitivity"] == "internal"
+
+
+def test_pdf_pages_are_sections_with_page_chunk_ids(tmp_path, folder, policy_dir, ocr_works):
+    pdf = folder / "two.pdf"
+    pages = [Image.new("RGB", (200, 100), "white") for _ in range(2)]
+    pages[0].save(pdf, "PDF", save_all=True, append_images=pages[1:])
+
+    _, collection, _ = ingest(tmp_path, folder, policy_dir)
+
+    stored = collection.get(where={"doc_id": doc_id_for(pdf)}, include=["metadatas"])
+    doc_id = doc_id_for(pdf)
+    assert sorted(stored["ids"]) == [f"{doc_id}:0:0", f"{doc_id}:1:0"]
+    assert sorted((m["section"], m["section_title"]) for m in stored["metadatas"]) == [(0, "page 1"), (1, "page 2")]
 
 
 def test_image_only_pdf_is_quarantined_without_ocr(tmp_path, folder, policy_dir, ocr_missing):
